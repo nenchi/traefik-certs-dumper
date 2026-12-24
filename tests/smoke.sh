@@ -1,0 +1,58 @@
+#!/bin/bash
+# Release gate: runs the image exactly like the NAS (traefik repo, services/traefik-certs-dumper.yml):
+# same entrypoint (jq waits for certificates, then `file --version v3 --watch`), network none, and checks
+#   1. certs/<domain>.crt, private/<domain>.key, private/letsencrypt.key = the input, byte for byte
+#   2. --watch: a renewed certificate in letsencrypt.json is dumped again
+#   3. the jq wait: no certificates yet → nothing dumped, still running
+#   4. pgrep (the NAS healthcheck) finds the process
+set -u
+IMG=$1
+T=$(mktemp -d); C=tcd-smoke; DOMAIN=smoke.example.com
+fail() { echo "FAIL: $*"; docker logs "$C" 2>&1 | tail -20; docker rm -f "$C" >/dev/null 2>&1; exit 1; }
+b64() { base64 -w0 "$1"; }
+
+mkcert() {  # $1 = output prefix, $2 = CN
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$2" -keyout "$1.key" -out "$1.crt" 2>/dev/null
+}
+mkjson() {  # $1 = cert prefix ("" = no certificates yet)
+  local certs="[]"
+  [ -n "$1" ] && certs="[{\"domain\":{\"main\":\"$DOMAIN\"},\"certificate\":\"$(b64 "$1.crt")\",\"key\":\"$(b64 "$1.key")\",\"Store\":\"default\"}]"
+  cat > "$T/data/letsencrypt.json.tmp" <<J
+{"letsencrypt":{"Account":{"Email":"smoke@example.com","Registration":{"body":{"status":"valid"},"uri":"https://acme.test/acct/1"},
+ "PrivateKey":"$(b64 "$T/account.der")","KeyType":"4096"},"Certificates":$certs}}
+J
+  mv "$T/data/letsencrypt.json.tmp" "$T/data/letsencrypt.json"   # atomic, like Traefik
+}
+
+mkdir -p "$T/data"; chmod 777 "$T/data"
+openssl genrsa -traditional 2048 2>/dev/null | openssl rsa -outform DER -out "$T/account.der" 2>/dev/null
+mkcert "$T/c1" "$DOMAIN"; mkcert "$T/c2" "$DOMAIN"
+mkjson ""   # 3: no certificates yet
+
+docker run -d --name "$C" --network none -v "$T/data:/data" --entrypoint sh "$IMG" -c \
+  'while ! [ -e /data/letsencrypt.json ] || ! [ $(jq ".[] | .Certificates | length" /data/letsencrypt.json | jq -s "add") != 0 ]; do sleep 1; done && traefik-certs-dumper file --version v3 --watch --source /data/letsencrypt.json --dest /data/certs' \
+  >/dev/null || fail "container did not start"
+sleep 3
+[ ! -e "$T/data/certs" ] && [ "$(docker inspect -f '{{.State.Running}}' "$C")" = true ] || fail "dumped or stopped before any certificate existed"
+echo "OK: waits while letsencrypt.json has no certificates"
+
+mkjson "$T/c1"   # 1
+for _ in $(seq 1 30); do [ -s "$T/data/certs/certs/$DOMAIN.crt" ] && break; sleep 1; done
+cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c1.crt" || fail "certs/$DOMAIN.crt differs from the input"
+cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c1.key" || fail "private/$DOMAIN.key differs from the input"
+[ "$(openssl rsa -inform PEM -in "$T/data/certs/private/letsencrypt.key" -outform DER 2>/dev/null | cmp - "$T/account.der" && echo same)" = same ] \
+  || fail "private/letsencrypt.key is not the account key"
+echo "OK: certificate, key and account key dumped byte for byte"
+
+mkjson "$T/c2"   # 2: renewal
+for _ in $(seq 1 30); do cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c2.crt" && break; sleep 1; done
+cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c2.crt" || fail "--watch did not dump the renewed certificate"
+cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c2.key" || fail "--watch: renewed key not dumped"
+echo "OK: --watch dumps a renewed certificate"
+
+docker exec "$C" pgrep -f traefik-certs-dumper >/dev/null || fail "pgrep (NAS healthcheck) does not find the process"
+echo "OK: healthcheck command"
+echo "   $(docker exec "$C" traefik-certs-dumper version 2>&1 | tr '\n' ' ')"
+
+docker rm -f "$C" >/dev/null; rm -rf "$T"
+echo "All smoke tests passed"
