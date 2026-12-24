@@ -5,6 +5,7 @@
 #   2. --watch: a renewed certificate in letsencrypt.json is dumped again
 #   3. the jq wait: no certificates yet → nothing dumped, still running
 #   4. pgrep (the NAS healthcheck) finds the process
+#   5. --post-hook chown 1000:1000 (Authentik reads the keys as uid 1000) runs after the first dump and a renewal
 set -u
 IMG=$1
 T=$(mktemp -d); C=tcd-smoke; DOMAIN=smoke.example.com
@@ -32,7 +33,7 @@ mkcert "$T/c1" "$DOMAIN"; mkcert "$T/c2" "$DOMAIN"
 mkjson ""   # 3: no certificates yet
 
 docker run -d --name "$C" --network none -v "$T/data:/data" --entrypoint sh "$IMG" -c \
-  'while ! [ -e /data/letsencrypt.json ] || ! [ $(jq ".[] | .Certificates | length" /data/letsencrypt.json | jq -s "add") != 0 ]; do sleep 1; done && traefik-certs-dumper file --version v3 --watch --source /data/letsencrypt.json --dest /data/certs' \
+  'while ! [ -e /data/letsencrypt.json ] || ! [ $(jq ".[] | .Certificates | length" /data/letsencrypt.json | jq -s "add") != 0 ]; do sleep 1; done && traefik-certs-dumper file --version v3 --watch --source /data/letsencrypt.json --dest /data/certs --post-hook "chown -R 1000:1000 /data/certs"' \
   >/dev/null || fail "container did not start"
 sleep 3
 [ ! -e "$T/data/certs" ] && [ "$(docker inspect -f '{{.State.Running}}' "$C")" = true ] || fail "dumped or stopped before any certificate existed"
@@ -50,12 +51,19 @@ in_c "certs/$DOMAIN.crt" | cmp -s - "$T/c1.crt" || fail "certs/$DOMAIN.crt diffe
 in_c "private/$DOMAIN.key" | cmp -s - "$T/c1.key" || fail "private/$DOMAIN.key differs from the input"
 acct_ok || fail "private/letsencrypt.key is not the account key"
 echo "OK: certificate, key and account key dumped byte for byte"
+owned() { [ "$(docker exec "$C" stat -c %u:%g /data/certs/certs/$DOMAIN.crt /data/certs/private/$DOMAIN.key /data/certs/private/letsencrypt.key | sort -u)" = 1000:1000 ]; }
+for _ in $(seq 1 10); do owned && break; sleep 1; done
+owned || fail "post-hook: files not owned by 1000:1000 after the first dump"
+echo "OK: post-hook chown after the first dump"
 
 mkjson "$T/c2"   # 2: renewal
 for _ in $(seq 1 30); do dumped "$T/c2" && break; sleep 1; done
 in_c "certs/$DOMAIN.crt" | cmp -s - "$T/c2.crt" || fail "--watch did not dump the renewed certificate"
 in_c "private/$DOMAIN.key" | cmp -s - "$T/c2.key" || fail "--watch: renewed key not dumped"
 echo "OK: --watch dumps a renewed certificate"
+for _ in $(seq 1 10); do owned && break; sleep 1; done
+owned || fail "post-hook: files not owned by 1000:1000 after the renewal"
+echo "OK: post-hook chown after the renewal"
 
 docker exec "$C" pgrep -f traefik-certs-dumper >/dev/null || fail "pgrep (NAS healthcheck) does not find the process"
 echo "OK: healthcheck command"
