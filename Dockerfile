@@ -12,7 +12,7 @@ RUN apk add --no-cache git
 RUN git clone --depth 1 -b "$UPSTREAM_VERSION" https://github.com/ldez/traefik-certs-dumper /src
 WORKDIR /src
 # modules the scanner flags in upstream's release: newest version at every build (go.mod keeps the major)
-RUN go get golang.org/x/net@latest golang.org/x/text@latest golang.org/x/crypto@latest google.golang.org/grpc@latest \
+RUN go get golang.org/x/net@latest golang.org/x/text@latest golang.org/x/crypto@latest google.golang.org/grpc@latest github.com/grpc-ecosystem/grpc-gateway/v2@latest \
  && go mod tidy
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/ldez/traefik-certs-dumper/v2/cmd.version=${UPSTREAM_VERSION}" \

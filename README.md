@@ -3,7 +3,7 @@
 [ldez/traefik-certs-dumper](https://github.com/ldez/traefik-certs-dumper), rebuilt every Sunday:
 
 - the Go binary from upstream's release tag, built with the newest Go and the newest `golang.org/x/net`, `x/text`,
-  `x/crypto`, `google.golang.org/grpc` (the modules scanners flag in upstream's image)
+  `x/crypto`, `google.golang.org/grpc`, `grpc-gateway/v2` (the modules scanners flag in upstream's image)
 - on a current Alpine with `apk upgrade`, only `ca-certificates tzdata jq` (upstream also adds `git`, unused here)
 
 Upstream releases rarely, so its image carries months-old Go and Alpine fixes.
