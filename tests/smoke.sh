@@ -37,15 +37,18 @@ sleep 3
 echo "OK: waits while letsencrypt.json has no certificates"
 
 mkjson "$T/c1"   # 1
-for _ in $(seq 1 30); do [ -s "$T/data/certs/certs/$DOMAIN.crt" ] && break; sleep 1; done
+acct_ok() { openssl rsa -inform PEM -in "$T/data/certs/private/letsencrypt.key" -outform DER 2>/dev/null | cmp -s - "$T/account.der"; }
+dumped() {  # $1 = cert prefix: cert + key (+ account key) all written (the dumper writes them one after another)
+  cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$1.crt" && cmp -s "$T/data/certs/private/$DOMAIN.key" "$1.key" && acct_ok
+}
+for _ in $(seq 1 30); do dumped "$T/c1" && break; sleep 1; done
 cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c1.crt" || fail "certs/$DOMAIN.crt differs from the input"
 cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c1.key" || fail "private/$DOMAIN.key differs from the input"
-[ "$(openssl rsa -inform PEM -in "$T/data/certs/private/letsencrypt.key" -outform DER 2>/dev/null | cmp - "$T/account.der" && echo same)" = same ] \
-  || fail "private/letsencrypt.key is not the account key"
+acct_ok || fail "private/letsencrypt.key is not the account key"
 echo "OK: certificate, key and account key dumped byte for byte"
 
 mkjson "$T/c2"   # 2: renewal
-for _ in $(seq 1 30); do cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c2.crt" && break; sleep 1; done
+for _ in $(seq 1 30); do dumped "$T/c2" && break; sleep 1; done
 cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c2.crt" || fail "--watch did not dump the renewed certificate"
 cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c2.key" || fail "--watch: renewed key not dumped"
 echo "OK: --watch dumps a renewed certificate"
