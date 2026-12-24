@@ -14,12 +14,14 @@ b64() { base64 -w0 "$1"; }
 mkcert() {  # $1 = output prefix, $2 = CN
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$2" -keyout "$1.key" -out "$1.crt" 2>/dev/null
 }
+# Account without "KeyType": Traefik >= 3.7.10 drops it from acme.json (lego v5); certs-dumper < 2.11.4
+# panicked on that (upstream issue #246)
 mkjson() {  # $1 = cert prefix ("" = no certificates yet)
   local certs="[]"
   [ -n "$1" ] && certs="[{\"domain\":{\"main\":\"$DOMAIN\"},\"certificate\":\"$(b64 "$1.crt")\",\"key\":\"$(b64 "$1.key")\",\"Store\":\"default\"}]"
   cat > "$T/data/letsencrypt.json.tmp" <<J
 {"letsencrypt":{"Account":{"Email":"smoke@example.com","Registration":{"body":{"status":"valid"},"uri":"https://acme.test/acct/1"},
- "PrivateKey":"$(b64 "$T/account.der")","KeyType":"4096"},"Certificates":$certs}}
+ "PrivateKey":"$(b64 "$T/account.der")"},"Certificates":$certs}}
 J
   mv "$T/data/letsencrypt.json.tmp" "$T/data/letsencrypt.json"   # atomic, like Traefik
 }
