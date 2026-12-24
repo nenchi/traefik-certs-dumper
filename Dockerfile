@@ -15,7 +15,7 @@ WORKDIR /src
 RUN go get golang.org/x/net@latest golang.org/x/text@latest golang.org/x/crypto@latest google.golang.org/grpc@latest \
  && go mod tidy
 RUN CGO_ENABLED=0 go build -trimpath \
-      -ldflags "-s -w -X github.com/ldez/traefik-certs-dumper/cmd.version=${UPSTREAM_VERSION}" \
+      -ldflags "-s -w -X github.com/ldez/traefik-certs-dumper/v2/cmd.version=${UPSTREAM_VERSION}" \
       -o /traefik-certs-dumper
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e

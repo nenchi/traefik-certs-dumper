@@ -57,7 +57,9 @@ echo "OK: --watch dumps a renewed certificate"
 
 docker exec "$C" pgrep -f traefik-certs-dumper >/dev/null || fail "pgrep (NAS healthcheck) does not find the process"
 echo "OK: healthcheck command"
-echo "   $(docker exec "$C" traefik-certs-dumper version 2>&1 | tr '\n' ' ')"
+V=$(sed -n 's/^ARG UPSTREAM_VERSION=//p' Dockerfile)
+docker exec "$C" traefik-certs-dumper version 2>&1 | grep -q "version *: *$V" || fail "binary does not report version $V"
+echo "OK: binary reports $V"
 
 docker rm -f "$C" >/dev/null; docker run --rm -v "$T:/t" alpine:3.25 rm -rf /t/data; rm -rf "$T"
 echo "All smoke tests passed"
