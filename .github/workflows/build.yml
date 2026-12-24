@@ -1,0 +1,93 @@
+name: Build, test, release
+
+on:
+  push:
+    branches: [main]
+  pull_request:            # Renovate PRs: build + test only
+  schedule:
+    - cron: "0 2 * * 0"    # Sunday 02:00 UTC: fresh Alpine packages, before the NAS scan on Monday
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    concurrency: release   # a merge and the weekly run never race for the same version
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # tags, for the release check
+
+      # no cache: `apk upgrade` must run every time, or the weekly build gets nothing new
+      - name: Build
+        run: docker build --pull --no-cache -t tcd:test .
+
+      - name: Smoke test
+        run: bash tests/smoke.sh tcd:test
+
+      # Alpine packages + Go version + Go modules of the binary: a change in any of them is a release
+      - name: Package list
+        run: |
+          docker run --rm --entrypoint apk tcd:test info -v | sed 's/^\(.*\)-\([^-]*-r[0-9]*\)$/\1 \2/' > pk
+          id=$(docker create tcd:test); docker cp "$id:/usr/bin/traefik-certs-dumper" ./bin; docker rm "$id" >/dev/null
+          GO_IMAGE=$(sed -n 's/^FROM \(golang:[^ ]*\) AS build/\1/p' Dockerfile)
+          docker run --rm -v "$PWD/bin:/bin-to-read:ro" "$GO_IMAGE" go version -m /bin-to-read \
+            | awk 'NR==1 {print "go", $2} $1=="dep" {print $2, $3}' >> pk
+          sort -o packages.new pk; rm -f pk bin
+          grep -E '^(go|golang.org/x/net|google.golang.org/grpc) ' packages.new
+
+      - name: Release if the image changed
+        id: release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash .github/scripts/release.sh
+
+      - name: Push release commit + tag, create GitHub Release
+        if: steps.release.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.release.outputs.version }}
+        run: |
+          git push --atomic origin HEAD:main "v$V"   # both or neither
+          gh release create "v$V" --title "v$V" --notes-file release-notes.md
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # a new release, or the current one if its image never reached ghcr (an earlier push failed)
+      - name: Version to publish
+        id: pub
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          NEW: ${{ steps.release.outputs.version }}
+        run: |
+          V=${NEW:-$(cat VERSION)}
+          if [ -n "$NEW" ] || ! docker manifest inspect "$IMAGE:$V" >/dev/null 2>&1; then
+            echo "version=$V" >> "$GITHUB_OUTPUT"; echo "Publishing $V"
+          else
+            echo "$IMAGE:$V already published"
+          fi
+
+      # the image that passed the smoke test is what gets published, not a rebuild
+      - name: Publish
+        if: steps.pub.outputs.version != ''
+        env:
+          V: ${{ steps.pub.outputs.version }}
+        run: |
+          for t in "$V" latest; do
+            docker tag tcd:test "$IMAGE:$t"
+            docker push -q "$IMAGE:$t"
+          done

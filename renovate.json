@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "customManagers:dockerfileVersions"],
+  "dependencyDashboard": false,
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Go + Alpine base images, upstream release tag, Actions: minor/patch/digest merged once build + smoke test are green; the merge releases",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "automerge": true
+    }
+  ]
+}
