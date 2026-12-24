@@ -37,25 +37,27 @@ sleep 3
 echo "OK: waits while letsencrypt.json has no certificates"
 
 mkjson "$T/c1"   # 1
-acct_ok() { openssl rsa -inform PEM -in "$T/data/certs/private/letsencrypt.key" -outform DER 2>/dev/null | cmp -s - "$T/account.der"; }
+# keys are written 0600 by root inside the container: read them through the container
+in_c() { docker exec "$C" cat "/data/certs/$1" 2>/dev/null; }
+acct_ok() { in_c private/letsencrypt.key | openssl rsa -inform PEM -outform DER 2>/dev/null | cmp -s - "$T/account.der"; }
 dumped() {  # $1 = cert prefix: cert + key (+ account key) all written (the dumper writes them one after another)
-  cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$1.crt" && cmp -s "$T/data/certs/private/$DOMAIN.key" "$1.key" && acct_ok
+  in_c "certs/$DOMAIN.crt" | cmp -s - "$1.crt" && in_c "private/$DOMAIN.key" | cmp -s - "$1.key" && acct_ok
 }
 for _ in $(seq 1 30); do dumped "$T/c1" && break; sleep 1; done
-cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c1.crt" || fail "certs/$DOMAIN.crt differs from the input"
-cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c1.key" || fail "private/$DOMAIN.key differs from the input"
+in_c "certs/$DOMAIN.crt" | cmp -s - "$T/c1.crt" || fail "certs/$DOMAIN.crt differs from the input"
+in_c "private/$DOMAIN.key" | cmp -s - "$T/c1.key" || fail "private/$DOMAIN.key differs from the input"
 acct_ok || fail "private/letsencrypt.key is not the account key"
 echo "OK: certificate, key and account key dumped byte for byte"
 
 mkjson "$T/c2"   # 2: renewal
 for _ in $(seq 1 30); do dumped "$T/c2" && break; sleep 1; done
-cmp -s "$T/data/certs/certs/$DOMAIN.crt" "$T/c2.crt" || fail "--watch did not dump the renewed certificate"
-cmp -s "$T/data/certs/private/$DOMAIN.key" "$T/c2.key" || fail "--watch: renewed key not dumped"
+in_c "certs/$DOMAIN.crt" | cmp -s - "$T/c2.crt" || fail "--watch did not dump the renewed certificate"
+in_c "private/$DOMAIN.key" | cmp -s - "$T/c2.key" || fail "--watch: renewed key not dumped"
 echo "OK: --watch dumps a renewed certificate"
 
 docker exec "$C" pgrep -f traefik-certs-dumper >/dev/null || fail "pgrep (NAS healthcheck) does not find the process"
 echo "OK: healthcheck command"
 echo "   $(docker exec "$C" traefik-certs-dumper version 2>&1 | tr '\n' ' ')"
 
-docker rm -f "$C" >/dev/null; rm -rf "$T"
+docker rm -f "$C" >/dev/null; docker run --rm -v "$T:/t" alpine:3.25 rm -rf /t/data; rm -rf "$T"
 echo "All smoke tests passed"
