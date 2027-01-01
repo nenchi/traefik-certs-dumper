@@ -31,3 +31,7 @@ the Go version and the binary's Go modules with `packages.txt` of the last relea
 - unchanged, same month → nothing
 
 Pull requests only build and test. A version set by hand in `VERSION` is released as is by the next run.
+
+## License
+
+[MIT](LICENSE) for the files in this repo. [ldez/traefik-certs-dumper](https://github.com/ldez/traefik-certs-dumper) keeps its own license (Apache 2.0).
