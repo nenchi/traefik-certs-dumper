@@ -1,13 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "customManagers:dockerfileVersions"],
-  "dependencyDashboard": false,
+  "dependencyDashboard": {"enabled": false},
   "platformAutomerge": false,
+  "description": "Updates come on Tuesdays in one PR, merged once its tests are green: one patch release a week. Security alerts come at once.",
+  "schedule": ["* * * * 2"],
   "packageRules": [
     {
       "description": "Go + Alpine base images, upstream release tag, Actions: minor/patch/digest merged once build + smoke test are green; the merge releases",
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "automerge": true
+    },
+    {
+      "description": "Last: all of it in ONE PR. Majors stay separate PRs, merged by hand.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "groupName": "all non-major updates",
+      "groupSlug": "all-minor-patch"
     }
   ]
 }
